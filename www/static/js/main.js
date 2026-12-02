@@ -190,17 +190,24 @@ ws.onclose = () => {
 };
 document.onclick = () => ctx.resume();
 ctx.onstatechange = render;
+// The signal icon's four bars (after its dot), dimmed one by one over the decay.
+const bars = [...$("signal").querySelectorAll("path")].slice(1);
+
 // When the decay has run its course, the call ends.
 setInterval(() => {
   if (connectedAt && elapsed() >= DECAY_SECONDS) {
     hangup();
     render();
   }
-  showTimeLeft();
+  showDecay();
 }, 200);
 
-function showTimeLeft() {
+function showDecay() {
   const left = connectedAt ? DECAY_SECONDS - elapsed() : null;
+  const lit = left === null ? 0 : Math.ceil((bars.length * left) / DECAY_SECONDS);
+  $("signal").style.display = left === null ? "none" : "";
+  bars.forEach((bar, i) => (bar.style.opacity = i < lit ? 1 : 0.2));
+
   if (peer && ctx.state !== "running") $("time-left").textContent = "tap for audio";
   else if (incoming || (peer && left === null)) $("time-left").textContent = "ringing";
   else $("time-left").textContent = left === null ? "" : `${Math.ceil(left)} s`;
@@ -217,7 +224,7 @@ function callState() {
 function render() {
   const dot = Object.assign(document.createElement("span"), { className: `dot ${callState()}` });
   $("status").replaceChildren(dot, offline ? "offline" : "You");
-  showTimeLeft();
+  showDecay();
 
   $("users").replaceChildren(
     ...users

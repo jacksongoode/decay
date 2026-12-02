@@ -49,8 +49,18 @@
         align-items: center;
         gap: 0.5rem;
       }
-      #time-left {
+      #decay {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
         color: #6b7280;
+      }
+      #signal {
+        width: 1rem;
+        height: 1rem;
+      }
+      #signal path {
+        transition: opacity 0.3s;
       }
       .dot {
         width: 0.5rem;
@@ -109,7 +119,16 @@
   </head>
   <body>
     <main>
-      <p><span id="status"></span><span id="time-left"></span></p>
+      <p>
+        <span id="status"></span>
+        <span id="decay">
+          <!-- Lucide "signal" icon (lucide.dev, ISC license). Its bars dim as the bitrate decays. -->
+          <svg id="signal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 20h.01" /><path d="M7 20v-4" /><path d="M12 20v-8" /><path d="M17 20V8" /><path d="M22 4v16" />
+          </svg>
+          <span id="time-left"></span>
+        </span>
+      </p>
       <ul id="users"></ul>
     </main>
     <script type="module" src="/static/js/main.js"></script>
