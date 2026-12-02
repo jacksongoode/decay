@@ -36,6 +36,7 @@ const MIN_BITRATE = 3000;
 const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
 ws.binaryType = "arraybuffer";
 let me, peer, pc, channel, mic, source, connectedAt, offline, heard;
+let incoming = null; // an offer waiting to be answered
 let nextSent = 0; // sequence number of the next packet we send
 let nextExpected = null; // sequence number we expect to receive next
 let users = [];
@@ -47,7 +48,7 @@ const elapsed = () => (performance.now() - connectedAt) / 1000;
 
 // Encode captured audio in 10 ms Opus frames, at the bitrate the decay has reached.
 capture.port.onmessage = ({ data }) => {
-  if (!peer) return;
+  if (!connectedAt) return;
   queued.push(...data);
   while (queued.length >= FRAME) {
     const pcm = Float32Array.from(queued.splice(0, FRAME));
@@ -95,8 +96,7 @@ function receive({ data }) {
 
 async function start(id) {
   peer = id;
-  connectedAt = performance.now();
-  ctx.resume();
+  ctx.resume(); // allowed here: start() always follows a click
   pc = new RTCPeerConnection(await (await fetch("/api/ice-servers")).json());
   pc.onicecandidate = ({ candidate }) => candidate && signal({ type: "Candidate", candidate });
 
@@ -123,6 +123,7 @@ async function answer({ from_id, description }) {
   await setRemote(description);
   await pc.setLocalDescription();
   signal({ type: "Answer", description: pc.localDescription });
+  connectedAt = performance.now();
 }
 
 // Candidates can arrive before the remote description is set; hold them until it is.
@@ -134,6 +135,12 @@ async function setRemote(description) {
 async function addCandidate(candidate) {
   if (pc?.remoteDescription) await pc.addIceCandidate(candidate);
   else pending.push(candidate);
+}
+
+// The caller gave up (or left) before we answered.
+function stopRinging() {
+  incoming = null;
+  pending = [];
 }
 
 function hangup(notify = true) {
@@ -159,16 +166,21 @@ ws.onmessage = async ({ data }) => {
   try {
     if (m.type === "Welcome") me = m.user_id;
     if (m.type === "UserList") users = m.users.sort((a, b) => a - b);
-    if (m.type === "Offer" && !peer) await answer(m);
-    if (m.type === "Answer" && fromPeer) await setRemote(m.description);
-    if (m.type === "Candidate" && fromPeer) await addCandidate(m.candidate);
+    if (m.type === "Offer" && !peer && !incoming) incoming = m; // rings until answered
+    if (m.type === "Answer" && fromPeer) {
+      await setRemote(m.description);
+      connectedAt = performance.now();
+    }
+    if (m.type === "Candidate" && (fromPeer || m.from_id === incoming?.from_id)) await addCandidate(m.candidate);
     if (m.type === "Hangup" && fromPeer) hangup(false);
+    if (m.type === "Hangup" && m.from_id === incoming?.from_id) stopRinging();
   } catch (error) {
     console.error(error);
     hangup();
   }
 
   if (peer && !users.includes(peer)) hangup(false);
+  if (incoming && !users.includes(incoming.from_id)) stopRinging();
   render();
 };
 
@@ -183,14 +195,16 @@ setInterval(showTimeLeft, 200);
 function showTimeLeft() {
   const left = connectedAt ? DECAY_SECONDS - elapsed() : null;
   if (peer && ctx.state !== "running") $("time-left").textContent = "tap for audio";
+  else if (incoming || (peer && left === null)) $("time-left").textContent = "ringing";
   else if (left === null) $("time-left").textContent = "";
   else $("time-left").textContent = left > 0 ? `${Math.ceil(left)} s` : "gone";
 }
 
-// The dot: grey idle, amber until the peer's audio arrives (by either path), then green; red offline.
+// The dot: grey idle, amber while ringing or until the peer's audio arrives (by either path),
+// then green; red offline.
 function callState() {
   if (offline) return "lost";
-  if (!peer) return "idle";
+  if (!peer) return incoming ? "connecting" : "idle";
   return heard ? "connected" : "connecting";
 }
 
@@ -203,13 +217,19 @@ function render() {
     ...users
       .filter((id) => id !== me)
       .map((id) => {
+        const ringing = id === incoming?.from_id;
         const button = document.createElement("button");
-        button.textContent = id === peer ? "Disconnect" : "Connect";
-        button.className = id === peer ? "end" : "";
-        button.disabled = peer && id !== peer;
+        button.textContent = id === peer ? "Disconnect" : ringing ? "Answer" : "Connect";
+        button.className = id === peer ? "end" : ringing ? "answer" : "";
+        button.disabled = Boolean((peer || incoming) && id !== peer && !ringing);
+        // Answering takes a click too, which is what lets the browser start audio.
         button.onclick = async () => {
           if (id === peer) hangup();
-          else await call(id).catch(() => hangup());
+          else {
+            const offer = incoming;
+            incoming = null;
+            await (offer ? answer(offer) : call(id)).catch(() => hangup());
+          }
           render();
         };
         const li = document.createElement("li");
