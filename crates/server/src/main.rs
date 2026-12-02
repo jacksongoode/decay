@@ -196,7 +196,7 @@ async fn handle_connection(ws: WebSocket, users: Users) {
             let mut interval = tokio::time::interval(Duration::from_secs(30));
             loop {
                 interval.tick().await;
-                if tx.send(Ok(WsMessage::Ping(vec![]))).is_err() {
+                if tx.send(Ok(WsMessage::Ping(Default::default()))).is_err() {
                     break;
                 }
             }
@@ -205,7 +205,7 @@ async fn handle_connection(ws: WebSocket, users: Users) {
 
     // Send initial welcome message
     let welcome = serde_json::to_string(&Message::Welcome { user_id: my_id }).unwrap();
-    if sender.send(WsMessage::Text(welcome)).await.is_err() {
+    if sender.send(WsMessage::Text(welcome.into())).await.is_err() {
         return;
     }
 
@@ -285,7 +285,7 @@ async fn handle_connection(ws: WebSocket, users: Users) {
                                 if let Some(target_state) = users_clone.read().await.get(&target_id)
                                 {
                                     let msg = serde_json::to_string(&message).unwrap();
-                                    let _ = target_state.tx.send(Ok(WsMessage::Text(msg)));
+                                    let _ = target_state.tx.send(Ok(WsMessage::Text(msg.into())));
                                 }
                             }
                         }
@@ -310,7 +310,7 @@ async fn handle_connection(ws: WebSocket, users: Users) {
                                 state: "disconnected".to_string(),
                             };
                             let _ = peer_state.tx.send(Ok(WsMessage::Text(
-                                serde_json::to_string(&disconnect_msg).unwrap(),
+                                serde_json::to_string(&disconnect_msg).unwrap().into(),
                             )));
                         }
                     }
@@ -343,7 +343,7 @@ async fn broadcast_user_list(users: &Users) {
 
     let message = serde_json::to_string(&Message::UserList { users: user_list }).unwrap();
     for state in users_lock.values() {
-        let _ = state.tx.send(Ok(WsMessage::Text(message.clone())));
+        let _ = state.tx.send(Ok(WsMessage::Text(message.clone().into())));
     }
 }
 
