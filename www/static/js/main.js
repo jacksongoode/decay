@@ -232,7 +232,7 @@ function render() {
       .map((id) => {
         const ringing = id === incoming?.from_id;
         const button = document.createElement("button");
-        button.textContent = id === peer ? "Disconnect" : ringing ? "Answer" : "Connect";
+        button.textContent = id === peer ? "disconnect" : ringing ? "answer" : "connect";
         button.className = id === peer ? "end" : ringing ? "answer" : "";
         button.disabled = Boolean((peer || incoming) && id !== peer && !ringing);
         // Answering takes a click too, which is what lets the browser start audio.
