@@ -27,10 +27,14 @@ const encoder = await createEncoder({
 encoder.encoderCtl(EncoderCtl.SetBandwidth, Bandwidth.Fullband);
 const decoder = await createDecoder({ channels: 1, sampleRate: RATE });
 
-encoder.setBitrate(256000);
+// Once connected, the bitrate falls from 256 to 3 kbps over 60 s, by the same factor every second,
+// and then nothing is sent. Below about 3 kbps, Opus has nothing left to code anyway.
+const DECAY_SECONDS = 60;
+const MAX_BITRATE = 256000;
+const MIN_BITRATE = 3000;
 
 const ws = new WebSocket(`wss://${location.host}/ws`);
-let me, peer, pc, channel, mic, source, offline;
+let me, peer, pc, channel, mic, source, connectedAt, offline;
 let nextSent = 0; // sequence number of the next packet we send
 let nextExpected = null; // sequence number we expect to receive next
 let users = [];
@@ -38,13 +42,19 @@ let pending = [];
 let queued = [];
 
 const send = (msg) => ws.send(JSON.stringify({ to_id: peer, ...msg }));
+const elapsed = () => (performance.now() - connectedAt) / 1000;
 
-// Encode captured audio in 10 ms Opus frames.
+// Encode captured audio in 10 ms Opus frames, at the bitrate the decay has reached.
 capture.port.onmessage = ({ data }) => {
   if (channel?.readyState !== "open") return;
   queued.push(...data);
   while (queued.length >= FRAME) {
-    const packet = encoder.encodeFloat(Float32Array.from(queued.splice(0, FRAME)));
+    const pcm = Float32Array.from(queued.splice(0, FRAME));
+    const progress = elapsed() / DECAY_SECONDS;
+    if (progress >= 1) continue; // decayed to nothing
+    encoder.setBitrate(Math.round(MAX_BITRATE * (MIN_BITRATE / MAX_BITRATE) ** progress));
+
+    const packet = encoder.encodeFloat(pcm);
     const message = new Uint8Array(packet.length + 1);
     message[0] = nextSent++ & 255;
     message.set(packet, 1);
@@ -77,6 +87,7 @@ async function start(id) {
   channel = pc.createDataChannel("audio", { negotiated: true, id: 0, ordered: false, maxRetransmits: 0 });
   channel.binaryType = "arraybuffer";
   channel.onmessage = receive;
+  channel.onopen = () => (connectedAt = performance.now());
 
   mic = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
@@ -114,7 +125,7 @@ function hangup(notify = true) {
   mic?.getTracks().forEach((track) => track.stop());
   source?.disconnect();
   pc?.close();
-  peer = pc = channel = mic = source = nextExpected = null;
+  peer = pc = channel = mic = source = nextExpected = connectedAt = null;
   nextSent = 0;
   pending = [];
 }
@@ -145,6 +156,15 @@ ws.onclose = () => {
 };
 document.onclick = () => ctx.resume();
 ctx.onstatechange = render;
+setInterval(showTimeLeft, 200);
+
+function showTimeLeft() {
+  const left = connectedAt ? DECAY_SECONDS - elapsed() : null;
+  if (peer && ctx.state !== "running") $("time-left").textContent = "tap for audio";
+  else if (left === null) $("time-left").textContent = "";
+  else $("time-left").textContent = left > 0 ? `${Math.ceil(left)} s` : "gone";
+}
+
 // The dot: grey idle, amber connecting, green connected, red lost (or no server).
 function callState() {
   if (offline) return "lost";
@@ -156,7 +176,7 @@ function callState() {
 function render() {
   const dot = Object.assign(document.createElement("span"), { className: `dot ${callState()}` });
   $("status").replaceChildren(dot, offline ? "offline" : "You");
-  $("hint").textContent = peer && ctx.state !== "running" ? "tap for audio" : "";
+  showTimeLeft();
 
   $("users").replaceChildren(
     ...users
