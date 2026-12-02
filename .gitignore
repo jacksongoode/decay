@@ -1,6 +1,4 @@
-target/
-certs/
-web-audio-samples/
+.wrangler/
+.dev.vars
 .env
 .cursorignore
-.wrangler/
