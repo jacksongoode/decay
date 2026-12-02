@@ -34,19 +34,20 @@ const MAX_BITRATE = 256000;
 const MIN_BITRATE = 3000;
 
 const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
-let me, peer, pc, channel, mic, source, connectedAt, offline;
+ws.binaryType = "arraybuffer";
+let me, peer, pc, channel, mic, source, connectedAt, offline, heard;
 let nextSent = 0; // sequence number of the next packet we send
 let nextExpected = null; // sequence number we expect to receive next
 let users = [];
 let pending = [];
 let queued = [];
 
-const send = (msg) => ws.send(JSON.stringify({ to_id: peer, ...msg }));
+const signal = (msg) => ws.send(JSON.stringify({ to_id: peer, ...msg }));
 const elapsed = () => (performance.now() - connectedAt) / 1000;
 
 // Encode captured audio in 10 ms Opus frames, at the bitrate the decay has reached.
 capture.port.onmessage = ({ data }) => {
-  if (channel?.readyState !== "open") return;
+  if (!peer) return;
   queued.push(...data);
   while (queued.length >= FRAME) {
     const pcm = Float32Array.from(queued.splice(0, FRAME));
@@ -58,14 +59,30 @@ capture.port.onmessage = ({ data }) => {
     const message = new Uint8Array(packet.length + 1);
     message[0] = nextSent++ & 255;
     message.set(packet, 1);
-    if (channel.bufferedAmount > 65536) continue; // the network can't keep up; drop rather than lag
-    channel.send(message);
+    send(message);
   }
 };
+
+// Directly when the peers are connected, otherwise through the server's relay, prefixed with the
+// peer's id. A full send buffer means the network can't keep up: drop rather than lag.
+function send(message) {
+  if (channel?.readyState === "open") {
+    if (channel.bufferedAmount < 65536) channel.send(message);
+  } else if (ws.bufferedAmount < 65536) {
+    const frame = new Uint8Array(4 + message.length);
+    new DataView(frame.buffer).setUint32(0, peer);
+    frame.set(message, 4);
+    ws.send(frame);
+  }
+}
 
 // Each message is a 1-byte sequence number and an Opus packet. A late packet is dropped; for
 // missing ones, Opus synthesizes a stand-in (packet loss concealment), up to 50 ms of it.
 function receive({ data }) {
+  if (!heard) {
+    heard = true; // the dot turns green
+    render();
+  }
   const message = new Uint8Array(data);
   const missing = nextExpected === null ? 0 : (message[0] - nextExpected) & 255;
   if (missing >= 128) return; // older than packets already played
@@ -78,16 +95,15 @@ function receive({ data }) {
 
 async function start(id) {
   peer = id;
+  connectedAt = performance.now();
   ctx.resume();
   pc = new RTCPeerConnection(await (await fetch("/api/ice-servers")).json());
-  pc.onicecandidate = ({ candidate }) => candidate && send({ type: "Candidate", candidate });
-  pc.onconnectionstatechange = render;
+  pc.onicecandidate = ({ candidate }) => candidate && signal({ type: "Candidate", candidate });
 
   // Unordered and never resent, so a lost packet holds nothing up; receive() restores the order.
   channel = pc.createDataChannel("audio", { negotiated: true, id: 0, ordered: false, maxRetransmits: 0 });
   channel.binaryType = "arraybuffer";
   channel.onmessage = receive;
-  channel.onopen = () => (connectedAt = performance.now());
 
   mic = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
@@ -99,14 +115,14 @@ async function start(id) {
 async function call(id) {
   await start(id);
   await pc.setLocalDescription();
-  send({ type: "Offer", description: pc.localDescription });
+  signal({ type: "Offer", description: pc.localDescription });
 }
 
 async function answer({ from_id, description }) {
   await start(from_id);
   await setRemote(description);
   await pc.setLocalDescription();
-  send({ type: "Answer", description: pc.localDescription });
+  signal({ type: "Answer", description: pc.localDescription });
 }
 
 // Candidates can arrive before the remote description is set; hold them until it is.
@@ -121,16 +137,22 @@ async function addCandidate(candidate) {
 }
 
 function hangup(notify = true) {
-  if (notify && peer) send({ type: "Hangup" });
+  if (notify && peer) signal({ type: "Hangup" });
   mic?.getTracks().forEach((track) => track.stop());
   source?.disconnect();
   pc?.close();
-  peer = pc = channel = mic = source = nextExpected = connectedAt = null;
+  peer = pc = channel = mic = source = nextExpected = connectedAt = heard = null;
   nextSent = 0;
   pending = [];
 }
 
 ws.onmessage = async ({ data }) => {
+  // Binary messages are relayed audio, prefixed with the sender's id.
+  if (data instanceof ArrayBuffer) {
+    if (new DataView(data).getUint32(0) === peer) receive({ data: data.slice(4) });
+    return;
+  }
+
   const m = JSON.parse(data);
   const fromPeer = m.from_id === peer;
 
@@ -165,12 +187,11 @@ function showTimeLeft() {
   else $("time-left").textContent = left > 0 ? `${Math.ceil(left)} s` : "gone";
 }
 
-// The dot: grey idle, amber connecting, green connected, red lost (or no server).
+// The dot: grey idle, amber until the peer's audio arrives (by either path), then green; red offline.
 function callState() {
   if (offline) return "lost";
   if (!peer) return "idle";
-  if (pc?.connectionState === "connected") return "connected";
-  return ["failed", "disconnected", "closed"].includes(pc?.connectionState) ? "lost" : "connecting";
+  return heard ? "connected" : "connecting";
 }
 
 function render() {
