@@ -190,14 +190,20 @@ ws.onclose = () => {
 };
 document.onclick = () => ctx.resume();
 ctx.onstatechange = render;
-setInterval(showTimeLeft, 200);
+// When the decay has run its course, the call ends.
+setInterval(() => {
+  if (connectedAt && elapsed() >= DECAY_SECONDS) {
+    hangup();
+    render();
+  }
+  showTimeLeft();
+}, 200);
 
 function showTimeLeft() {
   const left = connectedAt ? DECAY_SECONDS - elapsed() : null;
   if (peer && ctx.state !== "running") $("time-left").textContent = "tap for audio";
   else if (incoming || (peer && left === null)) $("time-left").textContent = "ringing";
-  else if (left === null) $("time-left").textContent = "";
-  else $("time-left").textContent = left > 0 ? `${Math.ceil(left)} s` : "gone";
+  else $("time-left").textContent = left === null ? "" : `${Math.ceil(left)} s`;
 }
 
 // The dot: grey idle, amber while ringing or until the peer's audio arrives (by either path),
