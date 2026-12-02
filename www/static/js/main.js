@@ -33,7 +33,7 @@ const DECAY_SECONDS = 60;
 const MAX_BITRATE = 256000;
 const MIN_BITRATE = 3000;
 
-const ws = new WebSocket(`wss://${location.host}/ws`);
+const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
 let me, peer, pc, channel, mic, source, connectedAt, offline;
 let nextSent = 0; // sequence number of the next packet we send
 let nextExpected = null; // sequence number we expect to receive next
