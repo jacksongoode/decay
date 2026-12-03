@@ -106,7 +106,8 @@ async function start(id) {
   channel.onmessage = receive;
 
   mic = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    // "all" also cancels our Web Audio playback, not just WebRTC tracks; older browsers read it as true.
+    audio: { echoCancellation: "all", noiseSuppression: false, autoGainControl: false },
   });
   source = ctx.createMediaStreamSource(mic);
   source.connect(capture);
