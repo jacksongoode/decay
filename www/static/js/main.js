@@ -223,6 +223,7 @@ function callState() {
 }
 
 function render() {
+  document.querySelector("main").hidden = !users.length && !offline; // until we know who's here
   const dot = Object.assign(document.createElement("span"), { className: `dot ${callState()}` });
   $("status").replaceChildren(dot, offline ? "offline" : users.length > 1 ? "You" : "no one's there");
   showDecay();
