@@ -224,7 +224,7 @@ function callState() {
 
 function render() {
   const dot = Object.assign(document.createElement("span"), { className: `dot ${callState()}` });
-  $("status").replaceChildren(dot, offline ? "offline" : "You");
+  $("status").replaceChildren(dot, offline ? "offline" : users.length > 1 ? "You" : "no one's there");
   showDecay();
 
   $("users").replaceChildren(
