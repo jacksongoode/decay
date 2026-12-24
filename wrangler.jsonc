@@ -2,6 +2,9 @@
   "name": "decay",
   "main": "worker.js",
   "compatibility_date": "2026-12-02",
+  "workers_dev": true,
+  "preview_urls": true,
+  "routes": [{ "pattern": "decay.jck.sn", "custom_domain": true }],
   "assets": { "directory": "./www" },
   "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
